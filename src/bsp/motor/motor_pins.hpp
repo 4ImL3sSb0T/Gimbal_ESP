@@ -13,7 +13,10 @@
 #pragma once
 
 #include "driver/gpio.h"
-#include "driver/i2c.h"
+/* Use HAL types only — do not include driver/i2c.h (legacy). That typedefs
+ * i2c_config_t and conflicts with espressif/i2c_bus on IDF >= 5.3 when
+ * CONFIG_I2C_BUS_BACKWARD_CONFIG is off (esp_simplefoc AS5600 path). */
+#include "hal/i2c_types.h"
 
 namespace motor_pins {
 

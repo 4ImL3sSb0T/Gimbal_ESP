@@ -1,9 +1,9 @@
 /*
- * Service: dual BLDC FOC — 2804 (7 pp) + AS5600 (I2C) × 2 via esp_simplefoc.
+ * Service: dual BLDC FOC — 2804 (7 pp) + AS5600 (I2C) x 2 via esp_simplefoc.
  *
  * Layering:
  *   bsp/motor/motor_pins.hpp  — GPIO / I2C / MCPWM board map
- *   service/motor/*           — FOC orchestration, product params, public API
+ *   service/motor/...         — FOC orchestration, product params, public API
  */
 
 #include "service/motor/motor_service.h"
@@ -151,6 +151,19 @@ bool create_axis(int idx,
     return true;
 }
 
+/** Free a heap object whose type is polymorphic but lacks a virtual dtor
+ *  (SimpleFOC / AS5600). Call concrete destructor then release storage. */
+template <typename T>
+void destroy_heap(T *&ptr)
+{
+    if (!ptr) {
+        return;
+    }
+    ptr->~T();
+    ::operator delete(ptr);
+    ptr = nullptr;
+}
+
 void destroy_axis(AxisRuntime &ax)
 {
     if (ax.motor) {
@@ -162,12 +175,9 @@ void destroy_axis(AxisRuntime &ax)
     if (ax.sensor) {
         ax.sensor->deinit();
     }
-    delete ax.motor;
-    ax.motor = nullptr;
-    delete ax.sensor;
-    ax.sensor = nullptr;
-    delete ax.driver;
-    ax.driver = nullptr;
+    destroy_heap(ax.motor);
+    destroy_heap(ax.sensor);
+    destroy_heap(ax.driver);
     ax.foc_ready = false;
 }
 
