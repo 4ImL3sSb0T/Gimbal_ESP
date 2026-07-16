@@ -25,7 +25,8 @@ static constexpr float kClVelRadS = 1.5f;
 /** Closed-loop angle step [rad] */
 static constexpr float kClAngleStepRad = 0.4f;  // ~23 deg
 
-static constexpr uint32_t kJogMs = 3000;
+/** Each closed-loop segment (vel+, vel-, angle) runs at least this long */
+static constexpr uint32_t kJogMs = 10000;
 static constexpr uint32_t kLogPeriodMs = 250;
 static constexpr uint32_t kSettleMs = 500;
 
