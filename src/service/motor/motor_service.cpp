@@ -42,6 +42,10 @@ std::atomic<bool> s_task_run{false};
 TaskHandle_t s_task = nullptr;
 SemaphoreHandle_t s_lock = nullptr;
 
+/** FOC task holds the mutex during loopFOC (I2C). API must wait longer than one cycle. */
+static constexpr TickType_t kApiLockTicks = pdMS_TO_TICKS(300);
+static constexpr TickType_t kFocLockTicks = pdMS_TO_TICKS(2);
+
 bool valid_axis(motor_axis_t axis)
 {
     return axis == MOTOR_AXIS_0 || axis == MOTOR_AXIS_1;
@@ -245,22 +249,26 @@ void foc_task(void *arg)
 
     TickType_t last = xTaskGetTickCount();
     while (s_task_run.load()) {
-        if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(2)) == pdTRUE) {
-            for (int i = 0; i < motor_params::kAxisCount; ++i) {
-                AxisRuntime &ax = s_axis[i];
-                if (!ax.motor) {
-                    continue;
+        /* Per-axis critical sections so get_status can slip in between axes. */
+        for (int i = 0; i < motor_params::kAxisCount; ++i) {
+            if (xSemaphoreTake(s_lock, kFocLockTicks) != pdTRUE) {
+                continue;
+            }
+            AxisRuntime &ax = s_axis[i];
+            if (!ax.motor) {
+                xSemaphoreGive(s_lock);
+                continue;
+            }
+            if (!ax.foc_ready && !is_openloop_mode(ax.mode)) {
+                xSemaphoreGive(s_lock);
+                continue;
+            }
+            if (!ax.enable_request || ax.mode == MOTOR_MODE_DISABLED) {
+                if (ax.foc_ready) {
+                    ax.motor->loopFOC();
                 }
-                if (!ax.foc_ready && !is_openloop_mode(ax.mode)) {
-                    continue;
-                }
-                if (!ax.enable_request || ax.mode == MOTOR_MODE_DISABLED) {
-                    if (ax.foc_ready) {
-                        ax.motor->loopFOC();
-                    }
-                    ax.motor->move(0.0f);
-                    continue;
-                }
+                ax.motor->move(0.0f);
+            } else {
                 if (ax.foc_ready) {
                     ax.motor->loopFOC();
                 }
@@ -399,7 +407,7 @@ extern "C" exit_code_t motor_service_set_mode(motor_axis_t axis, motor_control_m
     if (!axis_alive(axis) || !s_ready.load()) {
         return EXIT_INVALID_PARAM;
     }
-    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
+    if (xSemaphoreTake(s_lock, kApiLockTicks) != pdTRUE) {
         return EXIT_TIMEOUT;
     }
     apply_mode(s_axis[axis], mode);
@@ -412,7 +420,7 @@ extern "C" exit_code_t motor_service_set_target(motor_axis_t axis, float target)
     if (!axis_alive(axis) || !s_ready.load()) {
         return EXIT_INVALID_PARAM;
     }
-    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
+    if (xSemaphoreTake(s_lock, kApiLockTicks) != pdTRUE) {
         return EXIT_TIMEOUT;
     }
     s_axis[axis].target = target;
@@ -425,7 +433,7 @@ extern "C" exit_code_t motor_service_enable(motor_axis_t axis, bool enable)
     if (!axis_alive(axis) || !s_ready.load()) {
         return EXIT_INVALID_PARAM;
     }
-    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
+    if (xSemaphoreTake(s_lock, kApiLockTicks) != pdTRUE) {
         return EXIT_TIMEOUT;
     }
     AxisRuntime &ax = s_axis[axis];
@@ -447,7 +455,7 @@ extern "C" exit_code_t motor_service_get_status(motor_axis_t axis, motor_axis_st
     if (!axis_alive(axis) || !out || !s_ready.load()) {
         return EXIT_INVALID_PARAM;
     }
-    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
+    if (xSemaphoreTake(s_lock, kApiLockTicks) != pdTRUE) {
         return EXIT_TIMEOUT;
     }
     AxisRuntime &ax = s_axis[axis];

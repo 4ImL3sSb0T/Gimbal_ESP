@@ -59,12 +59,20 @@ static void print_pin_map(void)
 
 static bool get_st(motor_axis_status_t *st)
 {
-    const exit_code_t r = motor_service_get_status(kAxis, st);
-    if (r != EXIT_OK) {
-        ESP_LOGW(TAG, "get_status fail: %s", error_code_name(r));
-        return false;
+    /* FOC task may hold mutex during AS5600 I2C; retry instead of aborting test. */
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        const exit_code_t r = motor_service_get_status(kAxis, st);
+        if (r == EXIT_OK) {
+            return true;
+        }
+        if (r != EXIT_TIMEOUT) {
+            ESP_LOGW(TAG, "get_status fail: %s", error_code_name(r));
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
-    return true;
+    ESP_LOGW(TAG, "get_status fail: EXIT_TIMEOUT (after retries)");
+    return false;
 }
 
 static void log_status(const char *tag, const motor_axis_status_t *st, float ang0)
@@ -136,12 +144,19 @@ static bool run_segment(const char *name,
     uint32_t n = 0;
     const int64_t t_start = esp_timer_get_time();
     const uint32_t steps = (duration_ms + kLogPeriodMs - 1) / kLogPeriodMs;
+    uint32_t miss = 0;
 
     for (uint32_t i = 1; i <= steps; ++i) {
         vTaskDelay(pdMS_TO_TICKS(kLogPeriodMs));
         if (!get_st(&st)) {
-            stop_axis();
-            return false;
+            ++miss;
+            ESP_LOGW(TAG, "  sample skip (%u) — continue segment", static_cast<unsigned>(miss));
+            if (miss >= 4) {
+                ESP_LOGE(TAG, "  too many status misses — abort segment");
+                stop_axis();
+                return false;
+            }
+            continue;
         }
         const float t_ms = static_cast<float>(esp_timer_get_time() - t_start) / 1000.0f;
         char tag[24];
