@@ -1,6 +1,19 @@
 # Target
 CONFIG_IDF_TARGET="esp32s3"
 
+# Flash: Quad SPI (most ESP32-S3 modules e.g. N16R8). NOT OPI octal flash.
+# Wrong OPI setting causes: Detected size(32k) ... probe failed / init_flash assert.
+# CONFIG_ESPTOOLPY_OCT_FLASH is not set
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# PSRAM: 8MB octal (N16R8). Keep if your module has OPI PSRAM.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+
 # SimpleFOC requires 1 ms tick for stable loopFOC timing
 CONFIG_FREERTOS_HZ=1000
 

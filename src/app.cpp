@@ -2,27 +2,42 @@
  * Gimbal_ESP application bootstrap.
  *
  * Layer: app only orchestrates service/bsp init order.
+ *
+ * Set APP_MOTOR_TEST_ONLY=1 to run the standalone dual-FOC bring-up test
+ * (skips WiFi / IMU / gimbal). Shell stays available for manual motor cmds.
  */
 
 #include "app.hpp"
+#include "app/motor_test.hpp"
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+/**
+ * 1 = only CLI + motor test (recommended for first FOC power-up)
+ * 0 = full system (WiFi / IMU / motors / gimbal)
+ */
+#ifndef APP_MOTOR_TEST_ONLY
+#define APP_MOTOR_TEST_ONLY 1
+#endif
+
 extern "C" {
 #include "service/event_bus/event_bus.h"
 #include "bsp/uart/uart_async.h"
 #include "service/cli/port/shell_port.h"
+#if !APP_MOTOR_TEST_ONLY
 #include "service/wifi/wifi_service.h"
 #include "service/tcp/tcp_server.h"
 #include "service/imu/imu_service.h"
 #include "service/motor/motor_service.h"
 #include "service/gimbal/gimbal_service.h"
+#endif
 }
 
 static const char *TAG = "APP";
 
+#if !APP_MOTOR_TEST_ONLY
 static constexpr uint16_t kTcpServerPort = 3333;
 
 static void on_tcp_data(int client_sock, const char *data, int len)
@@ -40,6 +55,7 @@ static void on_tcp_disconnect(int client_sock)
 {
     ESP_LOGI(TAG, "TCP client disconnected: sock=%d", client_sock);
 }
+#endif
 
 static exit_code_t init_core(void)
 {
@@ -71,6 +87,7 @@ static exit_code_t init_core(void)
     return EXIT_OK;
 }
 
+#if !APP_MOTOR_TEST_ONLY
 static exit_code_t init_network(void)
 {
     exit_code_t ret = wifi_service_init();
@@ -157,6 +174,7 @@ static void init_gimbal(void)
     }
     ESP_LOGI(TAG, "Gimbal ready (shell: gimbal mode lock|follow|manual|off)");
 }
+#endif /* !APP_MOTOR_TEST_ONLY */
 
 void app_run()
 {
@@ -167,6 +185,12 @@ void app_run()
         return;
     }
 
+#if APP_MOTOR_TEST_ONLY
+    ESP_LOGW(TAG, "APP_MOTOR_TEST_ONLY=1 — skip WiFi/IMU/gimbal, run motor test");
+    app_motor_test_run();
+    ESP_LOGI(TAG, "Motor test finished; shell remains for manual control");
+    return;
+#else
     if (init_network() != EXIT_OK) {
         ESP_LOGW(TAG, "Network init incomplete — shell still available");
     }
@@ -176,4 +200,5 @@ void app_run()
     init_gimbal();
 
     ESP_LOGI(TAG, "System initialized");
+#endif
 }

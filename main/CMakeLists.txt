@@ -1,6 +1,7 @@
 # Application sources live under ../src (project root src/)
 set(APP_SRCS
     "../src/app.cpp"
+    "../src/app/motor_test.cpp"
 
     # tools
     "../src/service/tools/common_def.c"
