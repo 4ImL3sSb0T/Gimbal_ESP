@@ -33,9 +33,13 @@ typedef struct {
 } motor_axis_status_t;
 
 /**
- * Initialize drivers, AS5600 sensors, motors, and run initFOC alignment.
+ * Initialize selected axes (drivers, AS5600, motors, initFOC).
+ * @param axis_mask bit0 = axis0, bit1 = axis1 (e.g. 0x01 = axis0 only, 0x03 = both)
  * On hardware missing: returns EXIT_HW_FAILURE and leaves service disabled.
  */
+exit_code_t motor_service_init_axes(uint32_t axis_mask);
+
+/** Same as motor_service_init_axes(0x03) — both axes. */
 exit_code_t motor_service_init(void);
 
 /** Start 1 kHz FOC task (core 1). Call after successful init. */

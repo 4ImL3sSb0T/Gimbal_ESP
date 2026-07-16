@@ -11,6 +11,7 @@
 #include "bsp/motor/motor_pins.hpp"
 
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_simplefoc.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -18,6 +19,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cinttypes>
 #include <new>
 
 static const char *TAG = "MOTOR";
@@ -43,6 +45,11 @@ SemaphoreHandle_t s_lock = nullptr;
 bool valid_axis(motor_axis_t axis)
 {
     return axis == MOTOR_AXIS_0 || axis == MOTOR_AXIS_1;
+}
+
+bool axis_alive(motor_axis_t axis)
+{
+    return valid_axis(axis) && s_axis[axis].motor != nullptr;
 }
 
 void apply_mode(AxisRuntime &ax, motor_control_mode_t mode)
@@ -100,7 +107,23 @@ bool create_axis(int idx,
                  i2c_port_t i2c_port, gpio_num_t sda, gpio_num_t scl)
 {
     AxisRuntime &ax = s_axis[idx];
+    const int64_t t0 = esp_timer_get_time();
 
+    ESP_LOGI(TAG, "axis%d: --- create begin ---", idx);
+    ESP_LOGI(TAG, "axis%d: pins PWM=%d/%d/%d EN=%d MCPWM_grp=%d I2C_port=%d SDA=%d SCL=%d",
+             idx, pwm_a, pwm_b, pwm_c, enable_pin, mcpwm_group,
+             static_cast<int>(i2c_port), static_cast<int>(sda), static_cast<int>(scl));
+    ESP_LOGI(TAG, "axis%d: params pp=%d Rs=%.2f Ls=%.3fmH KV=%.0f Vbus=%.1f Vlim=%.1f Valign=%.1f",
+             idx,
+             motor_params::kPolePairs,
+             motor_params::kPhaseResistanceOhm,
+             motor_params::kPhaseInductanceH * 1000.0f,
+             motor_params::kKvRpmPerVolt,
+             motor_params::kVoltageSupply,
+             motor_params::kVoltageLimit,
+             motor_params::kVoltageSensorAlign);
+
+    ESP_LOGI(TAG, "axis%d: [1/7] allocate driver/sensor/motor", idx);
     ax.driver = new (std::nothrow) BLDCDriver3PWM(pwm_a, pwm_b, pwm_c, enable_pin);
     // AS5600 ctor: (i2c_port, scl_io, sda_io)
     ax.sensor = new (std::nothrow) AS5600(i2c_port, scl, sda);
@@ -109,14 +132,24 @@ bool create_axis(int idx,
                                             motor_params::kKvRpmPerVolt,
                                             motor_params::kPhaseInductanceH);
     if (!ax.driver || !ax.sensor || !ax.motor) {
-        ESP_LOGE(TAG, "axis%d: alloc failed", idx);
+        ESP_LOGE(TAG, "axis%d: alloc failed (drv=%p sens=%p mot=%p)",
+                 idx, static_cast<void *>(ax.driver),
+                 static_cast<void *>(ax.sensor), static_cast<void *>(ax.motor));
         return false;
     }
 
+    ESP_LOGI(TAG, "axis%d: [2/7] AS5600 I2C init (addr 0x36 @400kHz) ...", idx);
     ax.sensor->init();
+    {
+        const float ang = ax.sensor->getSensorAngle();
+        ESP_LOGI(TAG, "axis%d: AS5600 first sample angle=%.4f rad (%.2f deg)%s",
+                 idx, ang, ang * 57.2957795f,
+                 (ang < 0.0f) ? " [READ FAIL]" : "");
+    }
 
     ax.driver->voltage_power_supply = motor_params::kVoltageSupply;
     ax.driver->voltage_limit = motor_params::kVoltageLimit;
+    ESP_LOGI(TAG, "axis%d: [3/7] MCPWM driver init group=%d ...", idx, mcpwm_group);
 #ifdef CONFIG_SOC_MCPWM_SUPPORTED
     if (ax.driver->init(mcpwm_group) != 1) {
         ESP_LOGE(TAG, "axis%d: MCPWM driver init failed (group=%d)", idx, mcpwm_group);
@@ -129,25 +162,42 @@ bool create_axis(int idx,
         return false;
     }
 #endif
+    ESP_LOGI(TAG, "axis%d: MCPWM driver OK", idx);
 
+    ESP_LOGI(TAG, "axis%d: [4/7] link sensor+driver, apply defaults", idx);
     ax.motor->linkSensor(ax.sensor);
     ax.motor->linkDriver(ax.driver);
     configure_motor_defaults(*ax.motor);
 
+    ESP_LOGI(TAG, "axis%d: [5/7] BLDCMotor::init() ...", idx);
     ax.motor->init();
+    ESP_LOGI(TAG, "axis%d: BLDCMotor::init done", idx);
+
+    ESP_LOGW(TAG, "axis%d: [6/7] initFOC() alignment — motor may twitch; wait (need 12V + free shaft) ...",
+             idx);
+    const int64_t t_foc = esp_timer_get_time();
     const int foc_ok = ax.motor->initFOC();
+    const float foc_ms = static_cast<float>(esp_timer_get_time() - t_foc) / 1000.0f;
     if (foc_ok == 0) {
-        ESP_LOGW(TAG, "axis%d: initFOC returned 0 (alignment weak/fail) — check wiring/encoder", idx);
+        ESP_LOGW(TAG, "axis%d: initFOC FAIL (ret=0) after %.0f ms — check wiring/encoder/supply",
+                 idx, foc_ms);
         ax.foc_ready = false;
     } else {
         ax.foc_ready = true;
-        ESP_LOGI(TAG, "axis%d: FOC ready zero_electric_angle=%.3f", idx, ax.motor->zero_electric_angle);
+        ESP_LOGI(TAG, "axis%d: initFOC OK in %.0f ms  zero_electric_angle=%.4f rad  sensor_dir=%d",
+                 idx, foc_ms, ax.motor->zero_electric_angle,
+                 static_cast<int>(ax.motor->sensor_direction));
     }
 
+    ESP_LOGI(TAG, "axis%d: [7/7] disable motor, leave mode=DISABLED", idx);
     apply_mode(ax, MOTOR_MODE_DISABLED);
     ax.motor->disable();
     ax.enable_request = false;
     ax.target = 0.0f;
+
+    const float total_ms = static_cast<float>(esp_timer_get_time() - t0) / 1000.0f;
+    ESP_LOGI(TAG, "axis%d: --- create done in %.0f ms (foc_ready=%d) ---",
+             idx, total_ms, ax.foc_ready ? 1 : 0);
     return true;
 }
 
@@ -227,10 +277,14 @@ void foc_task(void *arg)
 
 }  // namespace
 
-extern "C" exit_code_t motor_service_init(void)
+extern "C" exit_code_t motor_service_init_axes(uint32_t axis_mask)
 {
     if (s_ready.load()) {
         return EXIT_ALREADY_INITIALIZED;
+    }
+    if ((axis_mask & 0x3u) == 0) {
+        ESP_LOGE(TAG, "init_axes: empty mask");
+        return EXIT_INVALID_PARAM;
     }
 
     if (!s_lock) {
@@ -241,7 +295,8 @@ extern "C" exit_code_t motor_service_init(void)
     }
 
     ESP_LOGI(TAG,
-             "init dual FOC: 2804 pp=%d Rs=%.2f Ls=%.3fmH KV=%.0f Vbus=%.1f Vlim=%.1f",
+             "init FOC mask=0x%02" PRIx32 " 2804 pp=%d Rs=%.2f Ls=%.3fmH KV=%.0f Vbus=%.1f Vlim=%.1f",
+             axis_mask,
              motor_params::kPolePairs,
              motor_params::kPhaseResistanceOhm,
              motor_params::kPhaseInductanceH * 1000.0f,
@@ -249,31 +304,44 @@ extern "C" exit_code_t motor_service_init(void)
              motor_params::kVoltageSupply,
              motor_params::kVoltageLimit);
 
-    const bool ok0 = create_axis(0,
-                                 motor_pins::kAxis0PwmA, motor_pins::kAxis0PwmB, motor_pins::kAxis0PwmC,
-                                 motor_pins::kAxis0Enable, motor_pins::kAxis0McpwmGroup,
-                                 motor_pins::kAxis0I2cPort, motor_pins::kAxis0EncSda, motor_pins::kAxis0EncScl);
-    if (!ok0) {
-        destroy_axis(s_axis[0]);
-        ESP_LOGE(TAG, "axis0 init failed");
-        return EXIT_HW_FAILURE;
+    if (axis_mask & 0x01u) {
+        const bool ok0 = create_axis(0,
+                                     motor_pins::kAxis0PwmA, motor_pins::kAxis0PwmB, motor_pins::kAxis0PwmC,
+                                     motor_pins::kAxis0Enable, motor_pins::kAxis0McpwmGroup,
+                                     motor_pins::kAxis0I2cPort, motor_pins::kAxis0EncSda, motor_pins::kAxis0EncScl);
+        if (!ok0) {
+            destroy_axis(s_axis[0]);
+            ESP_LOGE(TAG, "axis0 init failed");
+            return EXIT_HW_FAILURE;
+        }
+    } else {
+        ESP_LOGI(TAG, "axis0: skipped (not in mask)");
     }
 
-    const bool ok1 = create_axis(1,
-                                 motor_pins::kAxis1PwmA, motor_pins::kAxis1PwmB, motor_pins::kAxis1PwmC,
-                                 motor_pins::kAxis1Enable, motor_pins::kAxis1McpwmGroup,
-                                 motor_pins::kAxis1I2cPort, motor_pins::kAxis1EncSda, motor_pins::kAxis1EncScl);
-    if (!ok1) {
-        destroy_axis(s_axis[1]);
-        destroy_axis(s_axis[0]);
-        ESP_LOGE(TAG, "axis1 init failed");
-        return EXIT_HW_FAILURE;
+    if (axis_mask & 0x02u) {
+        const bool ok1 = create_axis(1,
+                                     motor_pins::kAxis1PwmA, motor_pins::kAxis1PwmB, motor_pins::kAxis1PwmC,
+                                     motor_pins::kAxis1Enable, motor_pins::kAxis1McpwmGroup,
+                                     motor_pins::kAxis1I2cPort, motor_pins::kAxis1EncSda, motor_pins::kAxis1EncScl);
+        if (!ok1) {
+            destroy_axis(s_axis[1]);
+            destroy_axis(s_axis[0]);
+            ESP_LOGE(TAG, "axis1 init failed");
+            return EXIT_HW_FAILURE;
+        }
+    } else {
+        ESP_LOGI(TAG, "axis1: skipped (not in mask)");
     }
 
     s_ready.store(true);
-    ESP_LOGI(TAG, "both axes constructed (foc_ready: %d, %d)",
+    ESP_LOGI(TAG, "init done (foc_ready: ax0=%d ax1=%d)",
              s_axis[0].foc_ready ? 1 : 0, s_axis[1].foc_ready ? 1 : 0);
     return EXIT_OK;
+}
+
+extern "C" exit_code_t motor_service_init(void)
+{
+    return motor_service_init_axes(0x03u);
 }
 
 extern "C" exit_code_t motor_service_start(void)
@@ -328,7 +396,7 @@ extern "C" bool motor_service_is_ready(void)
 
 extern "C" exit_code_t motor_service_set_mode(motor_axis_t axis, motor_control_mode_t mode)
 {
-    if (!valid_axis(axis) || !s_ready.load()) {
+    if (!axis_alive(axis) || !s_ready.load()) {
         return EXIT_INVALID_PARAM;
     }
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
@@ -341,7 +409,7 @@ extern "C" exit_code_t motor_service_set_mode(motor_axis_t axis, motor_control_m
 
 extern "C" exit_code_t motor_service_set_target(motor_axis_t axis, float target)
 {
-    if (!valid_axis(axis) || !s_ready.load()) {
+    if (!axis_alive(axis) || !s_ready.load()) {
         return EXIT_INVALID_PARAM;
     }
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
@@ -354,7 +422,7 @@ extern "C" exit_code_t motor_service_set_target(motor_axis_t axis, float target)
 
 extern "C" exit_code_t motor_service_enable(motor_axis_t axis, bool enable)
 {
-    if (!valid_axis(axis) || !s_ready.load()) {
+    if (!axis_alive(axis) || !s_ready.load()) {
         return EXIT_INVALID_PARAM;
     }
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
@@ -376,7 +444,7 @@ extern "C" exit_code_t motor_service_enable(motor_axis_t axis, bool enable)
 
 extern "C" exit_code_t motor_service_get_status(motor_axis_t axis, motor_axis_status_t *out)
 {
-    if (!valid_axis(axis) || !out || !s_ready.load()) {
+    if (!axis_alive(axis) || !out || !s_ready.load()) {
         return EXIT_INVALID_PARAM;
     }
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
