@@ -1,53 +1,86 @@
-| Supported Targets | ESP32 | ESP32-C2 | ESP32-C3 | ESP32-C5 | ESP32-C6 | ESP32-C61 | ESP32-H2 | ESP32-H21 | ESP32-H4 | ESP32-P4 | ESP32-S2 | ESP32-S3 | Linux |
-| ----------------- | ----- | -------- | -------- | -------- | -------- | --------- | -------- | --------- | -------- | -------- | -------- | -------- | ----- |
+# Gimbal_ESP
 
-# Hello World Example
+ESP32-S3 云台控制固件（ESP-IDF）。基于 FreeRTOS，集成事件总线、UART CLI、WiFi、TCP 服务与 IMU 驱动，后续扩展 FOC 电机控制（SimpleFOC / esp-dsp）。
 
-Starts a FreeRTOS task to print "Hello World".
+## 硬件目标
 
-(See the README.md file in the upper level 'examples' directory for more information about examples.)
+| 项目 | 说明 |
+|------|------|
+| MCU | ESP32-S3 |
+| CLI UART | UART2，TX=GPIO4，RX=GPIO5，115200 |
+| IMU SPI | MOSI=11，MISO=12，SCK=13，CS=10，INT1=14 |
+| WiFi | STA 模式，凭据见 `src/service/wifi/wifi_config.h` |
+| TCP | 连接成功后监听 **3333** |
 
-## How to use example
-
-Follow detailed instructions provided specifically for this example.
-
-Select the instructions depending on Espressif chip installed on your development board:
-
-- [ESP32 Getting Started Guide](https://docs.espressif.com/projects/esp-idf/en/stable/get-started/index.html)
-- [ESP32-S2 Getting Started Guide](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s2/get-started/index.html)
-
-
-## Example folder contents
-
-The project **hello_world** contains one source file in C language [hello_world_main.c](main/hello_world_main.c). The file is located in folder [main](main).
-
-ESP-IDF projects are built using CMake. The project build configuration is contained in `CMakeLists.txt` files that provide set of directives and instructions describing the project's source files and targets (executable, library, or both).
-
-Below is short explanation of remaining files in the project folder.
+## 目录结构
 
 ```
+Gimbal_ESP/
+├── main/                 # app_main 入口与组件依赖
+├── src/
+│   ├── app.cpp           # 系统初始化编排
+│   ├── bsp/              # 板级驱动 (UART / WiFi / IMU)
+│   └── service/          # 业务服务 (CLI / EventBus / WiFi / TCP / tools)
+├── managed_components/   # IDF Component Manager 拉取的依赖
 ├── CMakeLists.txt
-├── pytest_hello_world.py      Python script used for automated testing
-├── main
-│   ├── CMakeLists.txt
-│   └── hello_world_main.c
-└── README.md                  This is the file you are currently reading
+├── sdkconfig.defaults
+└── main/idf_component.yml
 ```
 
-For more information on structure and contents of ESP-IDF projects, please refer to Section [Build System](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/build-system.html) of the ESP-IDF Programming Guide.
+## 依赖
 
-## Troubleshooting
+- ESP-IDF **v5.5.x**（当前工程按 v5.5.4 配置）
+- Component Manager：
+  - `espressif/esp_simplefoc`
+  - `espressif/esp-dsp`
 
-* Program upload failure
+## 构建与烧录
 
-    * Hardware connection is not correct: run `idf.py -p PORT monitor`, and reboot your board to see if there are any output logs.
-    * The baud rate for downloading is too high: lower your baud rate in the `menuconfig` menu, and try again.
+在已 `export` ESP-IDF 环境的终端中：
 
-## Technical support and feedback
+```bash
+# 首次或切换目标
+idf.py set-target esp32s3
 
-Please use the following feedback channels:
+# 配置 WiFi（编辑后保存）
+# src/service/wifi/wifi_config.h
 
-* For technical queries, go to the [esp32.com](https://esp32.com/) forum
-* For a feature request or bug report, create a [GitHub issue](https://github.com/espressif/esp-idf/issues)
+idf.py build
+idf.py -p COMx flash monitor
+```
 
-We will get back to you as soon as possible.
+Windows（PowerShell）示例：
+
+```powershell
+. D:\Software\Esp\v5.5.4\esp-idf\export.ps1
+cd D:\Project\Gimbal_ESP
+idf.py set-target esp32s3
+idf.py build
+```
+
+## 启动流程
+
+1. `event_bus` 初始化  
+2. UART + letter-shell CLI 任务  
+3. WiFi service + TCP server（订阅 WiFi 连接事件）  
+4. IMU963RA（硬件未接时仅告警，不阻断启动）
+
+## Shell
+
+外接串口到 UART2 后：
+
+- 默认用户：`letter`（无密码）
+- 常用命令：`help`、`cmds`、`cpu`、`clear`
+
+## 新增源文件
+
+在 `main/CMakeLists.txt` 的 `APP_SRCS` 中追加路径，例如：
+
+```cmake
+"../src/motor/foc.cpp"
+```
+
+## 说明
+
+- `sdkconfig` 由本地 `idf.py` 生成，不纳入版本库；公共默认项写在 `sdkconfig.defaults`。
+- ST 示例 `lsm6dsr_multi_read_fifo.c` 未编入工程，正式驱动使用 `imu963ra.c`。

@@ -1,53 +1,140 @@
 /*
- * SPDX-FileCopyrightText: 2010-2022 Espressif Systems (Shanghai) CO LTD
- *
- * SPDX-License-Identifier: CC0-1.0
+ * Gimbal_ESP application bootstrap.
  */
 
 #include "app.hpp"
 
 #include <cstdio>
-#include <cinttypes>
-#include "sdkconfig.h"
+
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "esp_chip_info.h"
-#include "esp_flash.h"
-#include "esp_system.h"
 
-void app_run()
+extern "C" {
+#include "service/event_bus/event_bus.h"
+#include "bsp/uart/uart_async.h"
+#include "service/cli/port/shell_port.h"
+#include "service/wifi/wifi_service.h"
+#include "service/tcp/tcp_server.h"
+#include "bsp/imu963ra/imu963ra.h"
+}
+
+static const char *TAG = "APP";
+
+/** Default TCP port for telemetry / remote console bridge */
+static constexpr uint16_t kTcpServerPort = 3333;
+
+static void on_tcp_data(int client_sock, const char *data, int len)
 {
-    std::printf("Hello world!\n");
+    ESP_LOGI(TAG, "TCP[%d] rx %d bytes", client_sock, len);
+    (void)data;
+}
 
-    esp_chip_info_t chip_info;
-    uint32_t flash_size;
-    esp_chip_info(&chip_info);
-    std::printf("This is %s chip with %d CPU core(s), %s%s%s%s, ",
-                CONFIG_IDF_TARGET,
-                chip_info.cores,
-                (chip_info.features & CHIP_FEATURE_WIFI_BGN) ? "WiFi/" : "",
-                (chip_info.features & CHIP_FEATURE_BT) ? "BT" : "",
-                (chip_info.features & CHIP_FEATURE_BLE) ? "BLE" : "",
-                (chip_info.features & CHIP_FEATURE_IEEE802154) ? ", 802.15.4 (Zigbee/Thread)" : "");
+static void on_tcp_connect(int client_sock, const char *ip_str)
+{
+    ESP_LOGI(TAG, "TCP client connected: sock=%d ip=%s", client_sock, ip_str ? ip_str : "?");
+}
 
-    unsigned major_rev = chip_info.revision / 100;
-    unsigned minor_rev = chip_info.revision % 100;
-    std::printf("silicon revision v%d.%d, ", major_rev, minor_rev);
-    if (esp_flash_get_size(NULL, &flash_size) != ESP_OK) {
-        std::printf("Get flash size failed");
+static void on_tcp_disconnect(int client_sock)
+{
+    ESP_LOGI(TAG, "TCP client disconnected: sock=%d", client_sock);
+}
+
+static exit_code_t init_core(void)
+{
+    exit_code_t ret = eventbus_init(32, 5, 4096);
+    if (ret != EXIT_OK && ret != EXIT_ALREADY_INITIALIZED) {
+        ESP_LOGE(TAG, "eventbus_init failed: %s", error_code_name(ret));
+        return ret;
+    }
+
+    ret = uart_async_init();
+    if (ret != EXIT_OK) {
+        ESP_LOGE(TAG, "uart_async_init failed: %s", error_code_name(ret));
+        return ret;
+    }
+
+    ret = shell_port_init();
+    if (ret != EXIT_OK) {
+        ESP_LOGE(TAG, "shell_port_init failed: %s", error_code_name(ret));
+        return ret;
+    }
+
+    ret = shell_port_start();
+    if (ret != EXIT_OK) {
+        ESP_LOGE(TAG, "shell_port_start failed: %s", error_code_name(ret));
+        return ret;
+    }
+
+    ESP_LOGI(TAG, "CLI ready (UART2 TX=GPIO4 RX=GPIO5 @115200)");
+    return EXIT_OK;
+}
+
+static exit_code_t init_network(void)
+{
+    exit_code_t ret = wifi_service_init();
+    if (ret != EXIT_OK) {
+        ESP_LOGE(TAG, "wifi_service_init failed: %s", error_code_name(ret));
+        return ret;
+    }
+
+    const tcp_server_callbacks_t tcp_cbs = {
+        .on_data = on_tcp_data,
+        .on_connect = on_tcp_connect,
+        .on_disconnect = on_tcp_disconnect,
+    };
+
+    ret = tcp_server_init(kTcpServerPort, &tcp_cbs);
+    if (ret != EXIT_OK) {
+        ESP_LOGE(TAG, "tcp_server_init failed: %s", error_code_name(ret));
+        return ret;
+    }
+
+    ret = wifi_service_start();
+    if (ret != EXIT_OK) {
+        ESP_LOGE(TAG, "wifi_service_start failed: %s", error_code_name(ret));
+        return ret;
+    }
+
+    ret = tcp_server_start();
+    if (ret != EXIT_OK) {
+        ESP_LOGE(TAG, "tcp_server_start failed: %s", error_code_name(ret));
+        return ret;
+    }
+
+    ESP_LOGI(TAG, "Network services started (TCP port %u after WiFi up)",
+             static_cast<unsigned>(kTcpServerPort));
+    return EXIT_OK;
+}
+
+static void init_sensors(void)
+{
+    exit_code_t ret = imu963ra_init();
+    if (ret != EXIT_OK) {
+        ESP_LOGW(TAG, "IMU init skipped/failed: %s (hardware optional at boot)",
+                 error_code_name(ret));
         return;
     }
 
-    std::printf("%" PRIu32 "MB %s flash\n", flash_size / (uint32_t)(1024 * 1024),
-                (chip_info.features & CHIP_FEATURE_EMB_FLASH) ? "embedded" : "external");
+    ESP_LOGI(TAG, "IMU963RA ready");
+}
 
-    std::printf("Minimum free heap size: %" PRIu32 " bytes\n", esp_get_minimum_free_heap_size());
+void app_run()
+{
+    ESP_LOGI(TAG, "Gimbal_ESP boot");
 
-    for (int i = 10; i >= 0; i--) {
-        std::printf("Restarting in %d seconds...\n", i);
-        vTaskDelay(1000 / portTICK_PERIOD_MS);
+    if (init_core() != EXIT_OK) {
+        ESP_LOGE(TAG, "Core init failed — halt app task");
+        return;
     }
-    std::printf("Restarting now.\n");
-    std::fflush(stdout);
-    esp_restart();
+
+    if (init_network() != EXIT_OK) {
+        ESP_LOGW(TAG, "Network init incomplete — shell still available");
+    }
+
+    init_sensors();
+
+    ESP_LOGI(TAG, "System initialized");
+
+    // app_main returns; FreeRTOS tasks keep running.
 }
