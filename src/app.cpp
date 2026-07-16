@@ -1,10 +1,10 @@
 /*
  * Gimbal_ESP application bootstrap.
+ *
+ * Layer: app only orchestrates service/bsp init order.
  */
 
 #include "app.hpp"
-
-#include <cstdio>
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -16,12 +16,13 @@ extern "C" {
 #include "service/cli/port/shell_port.h"
 #include "service/wifi/wifi_service.h"
 #include "service/tcp/tcp_server.h"
-#include "bsp/imu963ra/imu963ra.h"
+#include "service/imu/imu_service.h"
+#include "service/motor/motor_service.h"
+#include "service/gimbal/gimbal_service.h"
 }
 
 static const char *TAG = "APP";
 
-/** Default TCP port for telemetry / remote console bridge */
 static constexpr uint16_t kTcpServerPort = 3333;
 
 static void on_tcp_data(int client_sock, const char *data, int len)
@@ -107,16 +108,54 @@ static exit_code_t init_network(void)
     return EXIT_OK;
 }
 
-static void init_sensors(void)
+static void init_imu(void)
 {
-    exit_code_t ret = imu963ra_init();
+    exit_code_t ret = imu_service_init();
     if (ret != EXIT_OK) {
-        ESP_LOGW(TAG, "IMU init skipped/failed: %s (hardware optional at boot)",
-                 error_code_name(ret));
+        ESP_LOGW(TAG, "IMU init skipped/failed: %s", error_code_name(ret));
+        return;
+    }
+    ret = imu_service_start();
+    if (ret != EXIT_OK) {
+        ESP_LOGW(TAG, "IMU start failed: %s", error_code_name(ret));
+        return;
+    }
+    ESP_LOGI(TAG, "IMU attitude ready (shell: att)");
+}
+
+static void init_motors(void)
+{
+    exit_code_t ret = motor_service_init();
+    if (ret != EXIT_OK) {
+        ESP_LOGW(TAG, "Motor init skipped/failed: %s", error_code_name(ret));
+        return;
+    }
+    ret = motor_service_start();
+    if (ret != EXIT_OK) {
+        ESP_LOGW(TAG, "Motor FOC task start failed: %s", error_code_name(ret));
+        return;
+    }
+    ESP_LOGI(TAG, "Dual FOC ready (shell: motor ...)");
+}
+
+static void init_gimbal(void)
+{
+    if (!motor_service_is_ready()) {
+        ESP_LOGW(TAG, "Gimbal skipped: motors not ready");
         return;
     }
 
-    ESP_LOGI(TAG, "IMU963RA ready");
+    exit_code_t ret = gimbal_service_init();
+    if (ret != EXIT_OK) {
+        ESP_LOGW(TAG, "Gimbal init failed: %s", error_code_name(ret));
+        return;
+    }
+    ret = gimbal_service_start();
+    if (ret != EXIT_OK) {
+        ESP_LOGW(TAG, "Gimbal start failed: %s", error_code_name(ret));
+        return;
+    }
+    ESP_LOGI(TAG, "Gimbal ready (shell: gimbal mode lock|follow|manual|off)");
 }
 
 void app_run()
@@ -132,9 +171,9 @@ void app_run()
         ESP_LOGW(TAG, "Network init incomplete — shell still available");
     }
 
-    init_sensors();
+    init_imu();
+    init_motors();
+    init_gimbal();
 
     ESP_LOGI(TAG, "System initialized");
-
-    // app_main returns; FreeRTOS tasks keep running.
 }

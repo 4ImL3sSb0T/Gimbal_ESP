@@ -15,6 +15,8 @@ set(APP_SRCS
     "../src/service/cli/shell_cmd_list.c"
     "../src/service/cli/shell_companion.c"
     "../src/service/cli/cpu_cmd.c"
+    "../src/service/cli/motor_cmd.c"
+    "../src/service/cli/gimbal_cmd.c"
     "../src/service/cli/log/log.c"
     "../src/service/cli/port/shell_port.c"
 
@@ -26,6 +28,10 @@ set(APP_SRCS
     # services
     "../src/service/wifi/wifi_service.c"
     "../src/service/tcp/tcp_server.c"
+    "../src/service/imu/imu_service.c"
+    "../src/service/imu/MadgwickAHRS/MadgwickAHRS.c"
+    "../src/service/motor/motor_service.cpp"
+    "../src/service/gimbal/gimbal_service.c"
 )
 
 idf_component_register(
@@ -40,9 +46,14 @@ idf_component_register(
         "../src/service/event_bus"
         "../src/service/wifi"
         "../src/service/tcp"
+        "../src/service/imu"
+        "../src/service/imu/MadgwickAHRS"
+        "../src/service/motor"
+        "../src/service/gimbal"
         "../src/bsp/uart"
         "../src/bsp/wifi"
         "../src/bsp/imu963ra"
+        "../src/bsp/motor"
     PRIV_REQUIRES
         spi_flash
         nvs_flash
@@ -52,8 +63,10 @@ idf_component_register(
         esp_driver_uart
         esp_driver_gpio
         esp_driver_spi
+        esp_driver_i2c
         esp_timer
         freertos
         log
         heap
+        espressif__esp_simplefoc
 )

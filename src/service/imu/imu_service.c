@@ -1,220 +1,178 @@
-#include "imu_service.h"
+/**
+ * @file imu_service.c
+ * @brief 轮询 IMU963RA + Madgwick，输出欧拉角与角速度。
+ */
+
+#include "service/imu/imu_service.h"
+#include "service/imu/MadgwickAHRS/MadgwickAHRS.h"
 #include "bsp/imu963ra/imu963ra.h"
-#include "bsp/imu963ra/lsm6dsr_reg.h"
-#include "service/event_bus/event_bus.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "freertos/message_buffer.h"
+
 #include "esp_log.h"
-#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+#include <math.h>
+#include <string.h>
 
 #define TAG "IMU_SVC"
 
-// ── 配置 ──────────────────────────────────────────────────────────────────────
-#define IMU_FIFO_WATERMARK      256
-#define IMU_RING_BUF_ITEMS      1024
+#ifndef M_PI
+#define M_PI 3.14159265358979323846f
+#endif
 
-// ── 静态变量 ──────────────────────────────────────────────────────────────────
-static imu_sensor_t *s_sensor = NULL;
-static MessageBufferHandle_t s_acc_ring_buf = NULL;
-static stmdev_ctx_t s_dev_ctx;
-static uint16_t s_event_base_id = 0;
-static bool s_is_ok = false;
+#define IMU_TASK_HZ           200
+#define IMU_TASK_PERIOD_MS    (1000 / IMU_TASK_HZ)
+#define IMU_TASK_STACK        4096
+#define IMU_TASK_PRIO         5
+#define IMU_TASK_CORE         1
 
-// ── lsm6dsr_reg 平台回调 ──────────────────────────────────────────────────────
+static bool s_ok = false;
+static bool s_task_run = false;
+static TaskHandle_t s_task = NULL;
+static SemaphoreHandle_t s_lock = NULL;
 
-static int32_t platform_write(void *handle, uint8_t reg, const uint8_t *bufp, uint16_t len)
+static imu_attitude_t s_att;
+static vec3f s_acc;
+static vec3f s_gyro;
+
+static float deg2rad(float d)
 {
-    uint8_t tx_buf[32];  // lsm6dsr 单次写入不会超过几个字节
-    tx_buf[0] = reg;
-    memcpy(tx_buf + 1, bufp, len);
-    spi_transaction_t t = {
-        .length = 8 * (1 + len),
-        .tx_buffer = tx_buf,
-    };
-    return (spi_device_transmit(*(spi_device_handle_t *)handle, &t) == ESP_OK) ? 0 : -1;
+    return d * (M_PI / 180.0f);
 }
 
-static int32_t platform_read(void *handle, uint8_t reg, uint8_t *bufp, uint16_t len)
+static void attitude_task(void *arg)
 {
-    uint8_t tx_buf[32] = {0};
-    uint8_t rx_buf[32];
-    tx_buf[0] = reg | 0x80;
-    spi_transaction_t t = {
-        .length = 8 * (1 + len),
-        .tx_buffer = tx_buf,
-        .rx_buffer = rx_buf,
-    };
-    if (spi_device_transmit(*(spi_device_handle_t *)handle, &t) != ESP_OK) return -1;
-    memcpy(bufp, rx_buf + 1, len);
-    return 0;
-}
+    (void)arg;
+    MadgwickAHRS_setSampleFreq((float)IMU_TASK_HZ);
+    ESP_LOGI(TAG, "attitude task %d Hz", IMU_TASK_HZ);
 
-static void platform_delay(uint32_t ms)
-{
-    vTaskDelay(pdMS_TO_TICKS(ms));
-}
+    TickType_t last = xTaskGetTickCount();
+    while (s_task_run) {
+        vec3f acc = {0}, gyro = {0};
+        if (imu963ra_read_acc(&acc) == EXIT_OK && imu963ra_read_gyro(&gyro) == EXIT_OK) {
+            /* Madgwick: gyro rad/s, acc 任意单位（内部归一化） */
+            MadgwickAHRSupdateIMU(gyro.x, gyro.y, gyro.z, acc.x, acc.y, acc.z);
 
-// ── FIFO 轮询任务 ────────────────────────────────────────────────────────────
+            float roll_d = 0, pitch_d = 0, yaw_d = 0;
+            MadgwickAHRS_getEuler(&roll_d, &pitch_d, &yaw_d);
 
-static void imu_fifo_task(void *arg)
-{
-    spi_device_handle_t spi_handle = imu963ra_get_spi_handle();
-    s_dev_ctx.write_reg = platform_write;
-    s_dev_ctx.read_reg  = platform_read;
-    s_dev_ctx.mdelay    = platform_delay;
-    s_dev_ctx.handle    = &spi_handle;
-
-    // 传感器基本配置
-    uint8_t whoamI, rst;
-    lsm6dsr_device_id_get(&s_dev_ctx, &whoamI);
-    ESP_LOGI(TAG, "WHO_AM_I = 0x%02X", whoamI);
-
-    lsm6dsr_reset_set(&s_dev_ctx, PROPERTY_ENABLE);
-    do { lsm6dsr_reset_get(&s_dev_ctx, &rst); } while (rst);
-
-    lsm6dsr_i3c_disable_set(&s_dev_ctx, LSM6DSR_I3C_DISABLE);
-    lsm6dsr_block_data_update_set(&s_dev_ctx, PROPERTY_ENABLE);
-
-    // 量程
-    lsm6dsr_xl_full_scale_set(&s_dev_ctx, LSM6DSR_8g);
-    lsm6dsr_gy_full_scale_set(&s_dev_ctx, LSM6DSR_2000dps);
-
-    // FIFO 配置
-    lsm6dsr_fifo_watermark_set(&s_dev_ctx, IMU_FIFO_WATERMARK);
-    lsm6dsr_fifo_xl_batch_set(&s_dev_ctx, LSM6DSR_XL_BATCHED_AT_6667Hz);
-    lsm6dsr_fifo_gy_batch_set(&s_dev_ctx, LSM6DSR_GY_BATCHED_AT_6667Hz);
-    lsm6dsr_fifo_mode_set(&s_dev_ctx, LSM6DSR_STREAM_MODE);
-
-    // ODR 启动
-    lsm6dsr_xl_data_rate_set(&s_dev_ctx, LSM6DSR_XL_ODR_6667Hz);
-    lsm6dsr_gy_data_rate_set(&s_dev_ctx, LSM6DSR_GY_ODR_6667Hz);
-
-    // ── 中断模式代码（注释保留）─────────────────────────────────────────────
-    // lsm6dsr_pin_int1_route_t int1_route;
-    // lsm6dsr_pin_int1_route_get(&s_dev_ctx, &int1_route);
-    // int1_route.reg.int1_ctrl.int1_fifo_th = PROPERTY_ENABLE;
-    // lsm6dsr_pin_int1_route_set(&s_dev_ctx, &int1_route);
-    //
-    // static TaskHandle_t s_task_handle = NULL;
-    // static void IRAM_ATTR imu_int1_isr(void *arg) {
-    //     BaseType_t woken = pdFALSE;
-    //     vTaskNotifyGiveFromISR(s_task_handle, &woken);
-    //     if (woken) portYIELD_FROM_ISR();
-    // }
-    // s_task_handle = xTaskGetCurrentTaskHandle();
-    // gpio_install_isr_service(0);
-    // gpio_isr_handler_add(IMU963RA_INT1_PIN, imu_int1_isr, NULL);
-    // ── 中断模式结束 ─────────────────────────────────────────────────────────
-
-    ESP_LOGI(TAG, "FIFO task started: ODR=6667Hz, watermark=%d, poll=5ms", IMU_FIFO_WATERMARK);
-
-    // DMA 缓冲区一次性分配（最大 watermark × 7 字节 + 1）
-    const uint32_t max_payload = IMU_FIFO_WATERMARK * 7;
-    const uint32_t max_total = 1 + max_payload;
-    uint8_t *tx_buf = heap_caps_malloc(max_total, MALLOC_CAP_DMA);
-    uint8_t *rx_buf = heap_caps_malloc(max_total, MALLOC_CAP_DMA);
-    if (!tx_buf || !rx_buf) {
-        ESP_LOGE(TAG, "DMA buffer alloc failed!");
-        vTaskDelete(NULL);
-        return;
-    }
-    tx_buf[0] = 0x78 | 0x80;  // FIFO_DATA_OUT_TAG + SPI read bit，只需设一次
-
-    // 主循环
-    while (1) {
-        vTaskDelay(pdMS_TO_TICKS(5));
-
-        // [中断模式替代: ulTaskNotifyTake(pdTRUE, portMAX_DELAY)]
-
-        uint8_t wmflag = 0;
-        lsm6dsr_fifo_wtm_flag_get(&s_dev_ctx, &wmflag);
-        if (wmflag == 0) continue;
-
-        uint16_t num = 0;
-        lsm6dsr_fifo_data_level_get(&s_dev_ctx, &num);
-        if (num == 0) continue;
-        if (num > IMU_FIFO_WATERMARK) num = IMU_FIFO_WATERMARK;
-
-        // 批量读取：一次 SPI 事务读 num 帧（每帧 7 字节：TAG + 6 DATA）
-        uint32_t payload = num * 7;
-        uint32_t total = 1 + payload;
-        memset(tx_buf + 1, 0x00, payload);
-        spi_transaction_t t = {
-            .length = 8 * total,
-            .tx_buffer = tx_buf,
-            .rx_buffer = rx_buf,
-        };
-        if (spi_device_transmit(*(spi_device_handle_t *)s_dev_ctx.handle, &t) != ESP_OK)
-            continue;
-
-        // 内存中解析 tag，提取 acc 数据
-        for (uint16_t i = 0; i < num; i++) {
-            uint8_t *f = rx_buf + 1 + i * 7;  // +1 跳过 dummy byte
-            uint8_t tag = f[0] >> 3;  // tag_sensor 在 bits[7:3]
-
-            if (tag == LSM6DSR_XL_NC_TAG) {
-                int16_t x = (int16_t)((uint16_t)f[2] << 8 | f[1]);
-                int16_t y = (int16_t)((uint16_t)f[4] << 8 | f[3]);
-                int16_t z = (int16_t)((uint16_t)f[6] << 8 | f[5]);
-                vec3f acc = {
-                    .x = lsm6dsr_from_fs8g_to_mg(x) / 1000.0f,
-                    .y = lsm6dsr_from_fs8g_to_mg(y) / 1000.0f,
-                    .z = lsm6dsr_from_fs8g_to_mg(z) / 1000.0f,
-                };
-                xMessageBufferSend(s_acc_ring_buf, &acc, sizeof(vec3f), 0);
+            if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(2)) == pdTRUE) {
+                s_acc = acc;
+                s_gyro = gyro;
+                s_att.roll_rad = deg2rad(roll_d);
+                s_att.pitch_rad = deg2rad(pitch_d);
+                s_att.yaw_rad = deg2rad(yaw_d);
+                s_att.gyro_x = gyro.x;
+                s_att.gyro_y = gyro.y;
+                s_att.gyro_z = gyro.z;
+                s_att.timestamp_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+                s_att.valid = true;
+                xSemaphoreGive(s_lock);
             }
         }
+
+        vTaskDelayUntil(&last, pdMS_TO_TICKS(IMU_TASK_PERIOD_MS));
     }
+
+    s_task = NULL;
+    vTaskDelete(NULL);
 }
 
-// ── 公共 API ──────────────────────────────────────────────────────────────────
-
-exit_code_t imu_service_init(imu_sensor_t *imu_sensor)
+exit_code_t imu_service_init(void)
 {
-    if (!imu_sensor || !imu_sensor->imu_init) return EXIT_INVALID_PARAM;
+    if (s_ok) {
+        return EXIT_ALREADY_INITIALIZED;
+    }
 
-    s_sensor = imu_sensor;
-    exit_code_t ret = s_sensor->imu_init();
+    exit_code_t ret = imu963ra_init();
     if (ret != EXIT_OK) {
+        ESP_LOGW(TAG, "imu963ra_init: %s", error_code_name(ret));
         return ret;
     }
-    s_is_ok = true;
 
-    eventbus_allocate_module_id(&s_event_base_id);
-
-    s_acc_ring_buf = xMessageBufferCreate(IMU_RING_BUF_ITEMS * sizeof(vec3f));
-    ESP_LOGI(TAG, "acc_ring_buf=%p (items=%d)", s_acc_ring_buf, IMU_RING_BUF_ITEMS);
-    if (!s_acc_ring_buf) {
-        ESP_LOGE(TAG, "ring buffer alloc failed!");
-        return EXIT_FAIL;
+    if (!s_lock) {
+        s_lock = xSemaphoreCreateMutex();
+        if (!s_lock) {
+            return EXIT_NO_MEMORY;
+        }
     }
 
-    ESP_LOGI(TAG, "init OK");
+    memset(&s_att, 0, sizeof(s_att));
+    memset(&s_acc, 0, sizeof(s_acc));
+    memset(&s_gyro, 0, sizeof(s_gyro));
+    MadgwickAHRS_setSampleFreq((float)IMU_TASK_HZ);
+
+    s_ok = true;
+    ESP_LOGI(TAG, "init OK (poll + Madgwick @ %d Hz)", IMU_TASK_HZ);
     return EXIT_OK;
 }
 
 exit_code_t imu_service_start(void)
 {
-    if (!s_sensor || !s_acc_ring_buf) return EXIT_NOT_INITIALIZED;
-    BaseType_t ret = xTaskCreatePinnedToCore(imu_fifo_task, "IMU_FIFO", 8192, NULL, 3, NULL, 1);
-    return (ret == pdPASS) ? EXIT_OK : EXIT_FAIL;
+    if (!s_ok) {
+        return EXIT_NOT_INITIALIZED;
+    }
+    if (s_task) {
+        return EXIT_ALREADY_INITIALIZED;
+    }
+
+    s_task_run = true;
+    BaseType_t r = xTaskCreatePinnedToCore(
+        attitude_task, "imu_att", IMU_TASK_STACK, NULL,
+        IMU_TASK_PRIO, &s_task, IMU_TASK_CORE);
+    if (r != pdPASS) {
+        s_task_run = false;
+        s_task = NULL;
+        return EXIT_FAIL;
+    }
+    return EXIT_OK;
 }
 
 exit_code_t imu_service_deinit(void)
 {
-    if (!s_sensor) return EXIT_NOT_INITIALIZED;
-    if (s_sensor->imu_deinit) s_sensor->imu_deinit();
-    if (s_acc_ring_buf) { vMessageBufferDelete(s_acc_ring_buf); s_acc_ring_buf = NULL; }
-    s_sensor = NULL;
+    s_task_run = false;
+    for (int i = 0; i < 50 && s_task; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    imu963ra_deinit();
+    s_ok = false;
     return EXIT_OK;
 }
 
-bool imu_service_is_ok(void) {
-	return s_is_ok;
+bool imu_service_is_ok(void)
+{
+    return s_ok;
 }
 
-MessageBufferHandle_t imu_service_get_acc_buffer(void)
+exit_code_t imu_service_get_attitude(imu_attitude_t *out)
 {
-    return s_acc_ring_buf;
+    if (!out || !s_ok) {
+        return EXIT_INVALID_PARAM;
+    }
+    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(20)) != pdTRUE) {
+        return EXIT_TIMEOUT;
+    }
+    *out = s_att;
+    xSemaphoreGive(s_lock);
+    return EXIT_OK;
+}
+
+exit_code_t imu_service_get_raw(vec3f *acc, vec3f *gyro)
+{
+    if (!s_ok) {
+        return EXIT_NOT_INITIALIZED;
+    }
+    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(20)) != pdTRUE) {
+        return EXIT_TIMEOUT;
+    }
+    if (acc) {
+        *acc = s_acc;
+    }
+    if (gyro) {
+        *gyro = s_gyro;
+    }
+    xSemaphoreGive(s_lock);
+    return EXIT_OK;
 }
