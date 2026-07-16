@@ -54,11 +54,12 @@ inline constexpr float kCurrentLimitA = 0.6f;
 inline constexpr float kCurrentMaxA = 1.0f;
 
 /**
- * Motion limits / filters — gimbal-friendly (smooth first, then speed up).
- * AS5600 velocity is dθ/dt over I2C samples → needs stronger LPF than optical encoders.
+ * Motion limits / filters — gimbal wants high bandwidth.
+ * AS5600 velocity is dθ/dt @ FOC rate; use light LPF only (noise vs lag trade-off).
+ * fc ≈ 1/(2π·Tf): 0.005 → ~32 Hz (SimpleFOC default); 0.08 was ~2 Hz (too heavy for gimbal).
  */
 inline constexpr float kVelocityLimitRadS = 10.0f;   // ~95 rpm mech
-inline constexpr float kVelocityFilterTf = 0.08f;    // was 0.02 — more lag, less twitch
+inline constexpr float kVelocityFilterTf = 0.003f;   // light filter — prioritize response
 
 /** Velocity PID (SimpleFOC: output is voltage [V] in voltage-torque mode) */
 inline constexpr float kVelPidP = 0.08f;   // was 0.2
