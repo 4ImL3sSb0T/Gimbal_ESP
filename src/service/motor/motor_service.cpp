@@ -95,15 +95,25 @@ void configure_motor_defaults(BLDCMotor &motor)
     motor.foc_modulation = FOCModulationType::SpaceVectorPWM;
     motor.torque_controller = TorqueControlType::voltage;
 
-    motor.PID_velocity.P = 0.2f;
-    motor.PID_velocity.I = 2.0f;
-    motor.PID_velocity.D = 0.0f;
-    motor.PID_velocity.output_ramp = 1000.0f;
+    /*
+     * Closed-loop twitch checklist (2804 + AS5600):
+     *  - I too large → torque buzz / hunting
+     *  - LPF_velocity too small → noisy dθ/dt from I2C encoder
+     *  - output_ramp huge → voltage steps feel like jerks
+     *  - P_angle too large → position hold oscillation
+     */
+    motor.PID_velocity.P = motor_params::kVelPidP;
+    motor.PID_velocity.I = motor_params::kVelPidI;
+    motor.PID_velocity.D = motor_params::kVelPidD;
+    motor.PID_velocity.output_ramp = motor_params::kVelPidRamp;
+    motor.PID_velocity.limit = motor_params::kVoltageLimit;
     motor.LPF_velocity.Tf = motor_params::kVelocityFilterTf;
 
-    motor.P_angle.P = 10.0f;
+    motor.P_angle.P = motor_params::kAngleP;
     motor.P_angle.I = 0.0f;
     motor.P_angle.D = 0.0f;
+    motor.P_angle.output_ramp = motor_params::kVelocityLimitRadS; // limit rad/s command slew
+    motor.P_angle.limit = motor_params::kVelocityLimitRadS;
 }
 
 bool create_axis(int idx,
