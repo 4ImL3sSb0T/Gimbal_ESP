@@ -65,7 +65,7 @@ static void print_axis(motor_axis_t axis)
                st.target);
 }
 
-static int motor_cmd(int argc, char *argv[])
+int motor_cmd(int argc, char *argv[])
 {
     if (!motor_service_is_ready()) {
         logPrintln("motor service not ready");

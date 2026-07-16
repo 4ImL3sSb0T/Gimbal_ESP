@@ -59,7 +59,7 @@ static gimbal_mode_t parse_mode(const char *s)
     return GIMBAL_MODE_OFF;
 }
 
-static int cmd_gimbal(int argc, char *argv[])
+int cmd_gimbal(int argc, char *argv[])
 {
     if (!gimbal_service_is_ready()) {
         logPrintln("gimbal not ready");
@@ -146,7 +146,7 @@ static int cmd_gimbal(int argc, char *argv[])
     return -1;
 }
 
-static int cmd_att(int argc, char *argv[])
+int cmd_att(int argc, char *argv[])
 {
     (void)argc;
     (void)argv;

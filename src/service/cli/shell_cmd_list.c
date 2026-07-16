@@ -33,6 +33,9 @@ extern int shellExecute(int argc, char *argv[]);
 #endif
 
 extern int cpu_usage(int argc, char *argv[]);
+extern int motor_cmd(int argc, char *argv[]);
+extern int cmd_gimbal(int argc, char *argv[]);
+extern int cmd_att(int argc, char *argv[]);
 
 SHELL_AGENCY_FUNC(shellRun, shellGetCurrent(), (const char *)p1);
 
@@ -96,6 +99,14 @@ const ShellCommand shellCommandList[] =
     /* cpu */
     SHELL_CMD_ITEM(SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN)|SHELL_CMD_DISABLE_RETURN,
                    cpu, cpu_usage, show task CPU usage),
+
+    /* motor / gimbal / imu — SHELL_EXPORT_CMD is no-op when SHELL_USING_CMD_EXPORT=0 */
+    SHELL_CMD_ITEM(SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN)|SHELL_CMD_DISABLE_RETURN,
+                   motor, motor_cmd, dual FOC: status|enable|mode|target),
+    SHELL_CMD_ITEM(SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN)|SHELL_CMD_DISABLE_RETURN,
+                   gimbal, cmd_gimbal, gimbal: status|mode|set|nudge|level|center),
+    SHELL_CMD_ITEM(SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN)|SHELL_CMD_DISABLE_RETURN,
+                   att, cmd_att, show IMU attitude),
 };
 
 
