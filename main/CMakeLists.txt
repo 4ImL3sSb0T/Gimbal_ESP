@@ -71,3 +71,11 @@ idf_component_register(
         heap
         espressif__esp_simplefoc
 )
+
+# letter-shell uses K&R-style int (*)() function pointers.
+# ESP-IDF v6 defaults to C23 where () means (void), which breaks those casts.
+set_source_files_properties(
+    "../src/service/cli/shell.c"
+    "../src/service/cli/shell_ext.c"
+    PROPERTIES COMPILE_OPTIONS "-std=gnu17"
+)
