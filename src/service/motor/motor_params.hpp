@@ -40,25 +40,29 @@ inline constexpr float kVoltageSupply = 12.0f;
 
 /**
  * Driver output voltage ceiling [V] (q-axis when using voltage torque).
- * Gimbal tip: too high + aggressive PID → twitch / buzz.
- * Raise slowly after motion is smooth (I_max * Rs ≈ 2A * 2.3Ω ≈ 4.6V hard cap).
+ * Opened to full bus for bring-up / max authority (was 2.5 V conservative).
+ * Note: high V + aggressive PID can twitch / buzz; lower again if unstable.
  */
-inline constexpr float kVoltageLimit = 2.5f;
+inline constexpr float kVoltageLimit = kVoltageSupply;
 
 /** Sensor alignment voltage during initFOC [V] — keep low for 0.5 A class motor */
 inline constexpr float kVoltageSensorAlign = 1.2f;
 
-/** Continuous / peak current targets [A] (no shunt yet — used when R is set) */
+/**
+ * Continuous / peak current targets [A] (no shunt yet — used when R is set).
+ * Limits opened for max authority; without current sense this is a software cap only.
+ */
 inline constexpr float kCurrentRatedA = 0.5f;
-inline constexpr float kCurrentLimitA = 0.6f;
-inline constexpr float kCurrentMaxA = 1.0f;
+inline constexpr float kCurrentLimitA = 2.0f;  // was 0.6 A
+inline constexpr float kCurrentMaxA = 2.0f;    // was 1.0 A
 
 /**
  * Motion limits / filters — gimbal wants high bandwidth.
  * AS5600 velocity is dθ/dt @ FOC rate; use light LPF only (noise vs lag trade-off).
  * fc ≈ 1/(2π·Tf): 0.005 → ~32 Hz (SimpleFOC default); 0.08 was ~2 Hz (too heavy for gimbal).
+ * Velocity ceiling opened (~KV*Vbus ≈ 220 rpm/V * 12 V → ~276 rad/s theoretical).
  */
-inline constexpr float kVelocityLimitRadS = 10.0f;   // ~95 rpm mech
+inline constexpr float kVelocityLimitRadS = 300.0f;  // was 10 (~95 rpm); effectively unclipped
 inline constexpr float kVelocityFilterTf = 0.003f;   // light filter — prioritize response
 
 /** Velocity PID (SimpleFOC: output is voltage [V] in voltage-torque mode) */
