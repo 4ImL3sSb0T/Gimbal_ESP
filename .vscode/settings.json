@@ -1,5 +1,5 @@
 {
-  "idf.currentSetup": "D:\\Software\\Esp\\v5.5.4\\esp-idf",
+  "idf.currentSetup": "C:\\Users\\yuang\\Projects\\Espidf\\v6.0.2\\esp-idf",
   "idf.openOcdConfigs": [
     "board/esp32s3-builtin.cfg"
   ],

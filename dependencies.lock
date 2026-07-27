@@ -85,11 +85,11 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 5.5.4
+    version: 6.0.2
 direct_dependencies:
 - espressif/esp-dsp
 - espressif/esp_simplefoc
 - idf
 manifest_hash: 09f5957b386c1893f2f5e3314c29afb2da06ac666344f0fa3b49ca5bf4826186
 target: esp32s3
-version: 2.0.0
+version: 3.0.0
