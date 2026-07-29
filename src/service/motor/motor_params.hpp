@@ -66,8 +66,8 @@ inline constexpr float kVelocityLimitRadS = 300.0f;  // was 10 (~95 rpm); effect
 inline constexpr float kVelocityFilterTf = 0.003f;   // light filter — prioritize response
 
 /** Velocity PID (SimpleFOC: output is voltage [V] in voltage-torque mode) */
-inline constexpr float kVelPidP = 0.08f;   // was 0.2
-inline constexpr float kVelPidI = 0.4f;    // was 2.0 — high I is the usual twitch cause
+inline constexpr float kVelPidP = 0.04f;   // was 0.2
+inline constexpr float kVelPidI = 0.14f;    // was 2.0 — high I is the usual twitch cause
 inline constexpr float kVelPidD = 0.0f;
 inline constexpr float kVelPidRamp = 50.0f; // V/s slew limit (was 1000 — far too snappy)
 

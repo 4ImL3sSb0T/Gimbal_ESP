@@ -3,7 +3,7 @@
   "idf.openOcdConfigs": [
     "board/esp32s3-builtin.cfg"
   ],
-  "idf.portWin": "COM11",
+  "idf.portWin": "COM7",
   "idf.customExtraVars": {
     "IDF_TARGET": "esp32s3"
   },
@@ -13,5 +13,5 @@
     "--query-driver=**",
     "--compile-commands-dir=d:\\Project\\Gimbal_ESP\\build"
   ],
-  "idf.flashType": "UART"
+  "idf.flashType": "JTAG"
 }
