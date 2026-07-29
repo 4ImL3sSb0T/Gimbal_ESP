@@ -13,5 +13,5 @@
     "--query-driver=**",
     "--compile-commands-dir=d:\\Project\\Gimbal_ESP\\build"
   ],
-  "idf.flashType": "JTAG"
+  "idf.flashType": "UART"
 }
