@@ -22,12 +22,16 @@ ESP32-S3 **双轴云台**控制固件（ESP-IDF）。FreeRTOS + 事件总线 + C
 | 0 | GPIO17/18/21 | 16 | I2C0 SDA=8 SCL=9 |
 | 1 | GPIO38/39/40 | 41 | I2C1 SDA=1 SCL=2 |
 
-电磁铁 / 舵机占位引脚（改 `src/bsp/*/ *_pins.h`）：
+电磁铁 / 舵机配置分层：
 
-| 模块 | 引脚 | 说明 |
+| 类型 | 文件 | 内容 |
 |------|------|------|
-| 电磁铁 | PWM=GPIO42，DIR=GPIO47 | DRV PH/EN，LEDC 20 kHz |
-| 舵机 | SIG=GPIO48 | 50 Hz，500–2500 µs，行程 180/270° |
+| 板级引脚 | `src/bsp/electromagnet/electromagnet_pins.h` | PWM/DIR GPIO、LEDC、PWM 频率 |
+| 板级引脚 | `src/bsp/servo/servo_pins.h` | SIG GPIO、LEDC |
+| 行为默认 | `src/service/electromagnet/electromagnet_config.h` | 吸合 duty、退磁 duty/时间 |
+| 行为默认 | `src/service/servo/servo_config.h` | 行程 180/270、上电角、脉宽 min/max |
+
+默认占位引脚：电磁铁 PWM=42 DIR=47；舵机 SIG=48。
 
 Shell：
 

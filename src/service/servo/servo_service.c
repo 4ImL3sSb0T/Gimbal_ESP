@@ -4,8 +4,8 @@
  */
 
 #include "service/servo/servo_service.h"
+#include "service/servo/servo_config.h"
 #include "bsp/servo/servo_bsp.h"
-#include "bsp/servo/servo_pins.h"
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -16,8 +16,8 @@
 #define TAG "SERVO_SVC"
 
 static bool s_ready = false;
-static float s_max_angle = SERVO_DEFAULT_MAX_ANGLE_DEG;
-static float s_angle = SERVO_DEFAULT_ANGLE_DEG;
+static float s_max_angle = SERVO_MAX_ANGLE_DEG;
+static float s_angle = SERVO_BOOT_ANGLE_DEG;
 static SemaphoreHandle_t s_lock = NULL;
 
 static void lock(void)
@@ -58,8 +58,19 @@ exit_code_t servo_service_init(void)
         return ret;
     }
 
-    s_max_angle = SERVO_DEFAULT_MAX_ANGLE_DEG;
-    s_angle = SERVO_DEFAULT_ANGLE_DEG;
+    s_max_angle = SERVO_MAX_ANGLE_DEG;
+    if (!(s_max_angle > 0.0f)) {
+        s_max_angle = 180.0f;
+    }
+    s_angle = SERVO_BOOT_ANGLE_DEG;
+    if (s_angle < 0.0f) {
+        s_angle = 0.0f;
+    }
+    if (s_angle > s_max_angle) {
+        s_angle = s_max_angle;
+    }
+    /* Align hardware to configured boot angle */
+    (void)servo_bsp_set_angle(s_angle, s_max_angle);
     s_ready = true;
     ESP_LOGI(TAG, "init OK max=%.0f deg angle=%.1f", (double)s_max_angle, (double)s_angle);
     return EXIT_OK;

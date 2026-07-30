@@ -4,8 +4,8 @@
  */
 
 #include "service/electromagnet/electromagnet_service.h"
+#include "service/electromagnet/electromagnet_config.h"
 #include "bsp/electromagnet/electromagnet_bsp.h"
-#include "bsp/electromagnet/electromagnet_pins.h"
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -18,9 +18,9 @@
 
 static bool s_ready = false;
 static magnet_state_t s_state = MAGNET_STATE_IDLE;
-static uint8_t s_hold_duty = ELECTROMAGNET_DEFAULT_HOLD_DUTY_PCT;
-static uint8_t s_demag_duty = ELECTROMAGNET_DEFAULT_DEMAG_DUTY_PCT;
-static uint32_t s_demag_ms = ELECTROMAGNET_DEFAULT_DEMAG_MS;
+static uint8_t s_hold_duty = ELECTROMAGNET_HOLD_DUTY_PCT;
+static uint8_t s_demag_duty = ELECTROMAGNET_DEMAG_DUTY_PCT;
+static uint32_t s_demag_ms = ELECTROMAGNET_DEMAG_MS;
 static esp_timer_handle_t s_demag_timer = NULL;
 static SemaphoreHandle_t s_lock = NULL;
 
@@ -90,9 +90,9 @@ exit_code_t electromagnet_service_init(void)
         }
     }
 
-    s_hold_duty = ELECTROMAGNET_DEFAULT_HOLD_DUTY_PCT;
-    s_demag_duty = ELECTROMAGNET_DEFAULT_DEMAG_DUTY_PCT;
-    s_demag_ms = ELECTROMAGNET_DEFAULT_DEMAG_MS;
+    s_hold_duty = ELECTROMAGNET_HOLD_DUTY_PCT;
+    s_demag_duty = ELECTROMAGNET_DEMAG_DUTY_PCT;
+    s_demag_ms = ELECTROMAGNET_DEMAG_MS;
     s_state = MAGNET_STATE_IDLE;
     s_ready = true;
     ESP_LOGI(TAG, "init OK hold=%u%% demag=%ums@%u%%",

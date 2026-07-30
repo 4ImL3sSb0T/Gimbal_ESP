@@ -5,6 +5,7 @@
 
 #include "bsp/servo/servo_bsp.h"
 #include "bsp/servo/servo_pins.h"
+#include "service/servo/servo_config.h"
 
 #include "driver/ledc.h"
 #include "esp_err.h"
@@ -92,15 +93,18 @@ exit_code_t servo_bsp_init(void)
 
     s_ready = true;
 
-    /* 上电到默认角，避免悬空脉冲 */
-    exit_code_t r = servo_bsp_set_angle(SERVO_DEFAULT_ANGLE_DEG, SERVO_DEFAULT_MAX_ANGLE_DEG);
+    /* 中间脉宽占位，正式角度由 servo_service 按 config 设置 */
+    const uint32_t mid_us =
+        SERVO_PULSE_MIN_US + (SERVO_PULSE_MAX_US - SERVO_PULSE_MIN_US) / 2u;
+    exit_code_t r = apply_pulse(mid_us);
     if (r != EXIT_OK) {
         s_ready = false;
         return r;
     }
 
-    ESP_LOGI(TAG, "init OK SIG=GPIO%d 50Hz default=%.0f deg",
-             (int)SERVO_SIG_GPIO, (double)SERVO_DEFAULT_ANGLE_DEG);
+    ESP_LOGI(TAG, "init OK SIG=GPIO%d 50Hz pulse=[%u,%u] us",
+             (int)SERVO_SIG_GPIO,
+             (unsigned)SERVO_PULSE_MIN_US, (unsigned)SERVO_PULSE_MAX_US);
     return EXIT_OK;
 }
 

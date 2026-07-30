@@ -69,10 +69,14 @@ PING/GET_VER 成功 extra：`u8 major=1, u8 minor=1`。
 - MAGNET_GET / SERVO_GET：成功为专用状态帧，失败为 ACK+err
 - MAGNET_RELEASE：ACK 表示已启动退磁；结束后状态变为 IDLE（可再 GET）
 
-## 相关代码
+## 相关代码 / 配置
 
 | 路径 | 说明 |
 |------|------|
 | `src/service/gbp/gbp_frame.*` | 帧编解码 |
 | `src/service/gbp/gbp.*` | 命令分发 → electromagnet / servo service |
 | `src/app.cpp` | TCP `on_data` → `gbp_feed` |
+| `src/service/electromagnet/electromagnet_config.h` | 吸合/退磁默认 |
+| `src/service/servo/servo_config.h` | 行程/上电角/脉宽默认 |
+| `src/bsp/electromagnet/electromagnet_pins.h` | 电磁铁引脚 |
+| `src/bsp/servo/servo_pins.h` | 舵机引脚 |
