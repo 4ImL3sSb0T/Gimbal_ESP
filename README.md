@@ -38,6 +38,8 @@ servo  status|angle <deg>|max <180|270>|pulse <us>
 
 松开电磁铁时反向通电退磁（默认 80 ms @ 40% duty），完成后关断。
 
+**二进制协议（GBP 帧）**：WiFi 后 TCP **3333** 收发 `AA 55 … CRC` 帧，命令含电磁铁 `0x40–0x44`、舵机 `0x50–0x53`。详见 [`docs/gbp_protocol.md`](docs/gbp_protocol.md)。
+
 ## 目录结构
 
 ```
@@ -57,7 +59,8 @@ Gimbal_ESP/
 │       ├── motor/             # FOC 服务 + 电机电气参数
 │       ├── gimbal/            # 云台稳定环（LOCK/FOLLOW/MANUAL）
 │       ├── electromagnet/     # 吸起 / 松开退磁
-│       └── servo/             # 角度 / 脉宽
+│       ├── servo/             # 角度 / 脉宽
+│       └── gbp/               # 二进制协议（TCP，电磁铁/舵机）
 ├── managed_components/
 ├── CMakeLists.txt
 ├── sdkconfig.defaults
@@ -107,10 +110,11 @@ idf.py build
 ## 启动流程
 
 1. `event_bus` + UART CLI  
-2. WiFi + TCP:3333  
-3. `imu_service`：IMU963RA + Madgwick @ 200 Hz（失败仅告警）  
-4. `motor_service`：双路 FOC + AS5600（对齐时电机会轻微摆动）  
-5. `gimbal_service`：100 Hz 稳定环（默认 `off`，需 shell 开模式）
+2. 电磁铁 / 舵机 service  
+3. WiFi + TCP:3333（`gbp` 二进制帧 → 电磁铁/舵机）  
+4. `imu_service`：IMU963RA + Madgwick @ 200 Hz（失败仅告警）  
+5. `motor_service`：双路 FOC + AS5600（对齐时电机会轻微摆动）  
+6. `gimbal_service`：100 Hz 稳定环（默认 `off`，需 shell 开模式）
 
 ## 控制链路
 

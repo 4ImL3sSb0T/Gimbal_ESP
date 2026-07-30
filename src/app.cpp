@@ -28,6 +28,7 @@ extern "C" {
 #include "service/cli/port/shell_port.h"
 #include "service/electromagnet/electromagnet_service.h"
 #include "service/servo/servo_service.h"
+#include "service/gbp/gbp.h"
 #if !APP_MOTOR_TEST_ONLY
 #include "service/wifi/wifi_service.h"
 #include "service/tcp/tcp_server.h"
@@ -44,17 +45,21 @@ static constexpr uint16_t kTcpServerPort = 3333;
 
 static void on_tcp_data(int client_sock, const char *data, int len)
 {
-    ESP_LOGI(TAG, "TCP[%d] rx %d bytes", client_sock, len);
-    (void)data;
+    if (data && len > 0) {
+        gbp_feed(client_sock, reinterpret_cast<const uint8_t *>(data),
+                 static_cast<size_t>(len));
+    }
 }
 
 static void on_tcp_connect(int client_sock, const char *ip_str)
 {
-    ESP_LOGI(TAG, "TCP client connected: sock=%d ip=%s", client_sock, ip_str ? ip_str : "?");
+    ESP_LOGI(TAG, "TCP client connected: sock=%d ip=%s (GBP binary)",
+             client_sock, ip_str ? ip_str : "?");
 }
 
 static void on_tcp_disconnect(int client_sock)
 {
+    gbp_on_client_closed(client_sock);
     ESP_LOGI(TAG, "TCP client disconnected: sock=%d", client_sock);
 }
 #endif
@@ -118,6 +123,12 @@ static exit_code_t init_network(void)
         return ret;
     }
 
+    ret = gbp_init();
+    if (ret != EXIT_OK) {
+        ESP_LOGE(TAG, "gbp_init failed: %s", error_code_name(ret));
+        return ret;
+    }
+
     const tcp_server_callbacks_t tcp_cbs = {
         .on_data = on_tcp_data,
         .on_connect = on_tcp_connect,
@@ -142,7 +153,7 @@ static exit_code_t init_network(void)
         return ret;
     }
 
-    ESP_LOGI(TAG, "Network services started (TCP port %u after WiFi up)",
+    ESP_LOGI(TAG, "Network + GBP binary on TCP port %u (after WiFi up)",
              static_cast<unsigned>(kTcpServerPort));
     return EXIT_OK;
 }

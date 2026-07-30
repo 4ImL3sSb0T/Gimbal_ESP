@@ -39,6 +39,8 @@ set(APP_SRCS
     "../src/service/gimbal/gimbal_service.c"
     "../src/service/electromagnet/electromagnet_service.c"
     "../src/service/servo/servo_service.c"
+    "../src/service/gbp/gbp_frame.c"
+    "../src/service/gbp/gbp.c"
 )
 
 idf_component_register(
@@ -59,6 +61,7 @@ idf_component_register(
         "../src/service/gimbal"
         "../src/service/electromagnet"
         "../src/service/servo"
+        "../src/service/gbp"
         "../src/bsp/uart"
         "../src/bsp/wifi"
         "../src/bsp/imu963ra"
