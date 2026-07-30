@@ -18,6 +18,8 @@ set(APP_SRCS
     "../src/service/cli/cpu_cmd.c"
     "../src/service/cli/motor_cmd.c"
     "../src/service/cli/gimbal_cmd.c"
+    "../src/service/cli/magnet_cmd.c"
+    "../src/service/cli/servo_cmd.c"
     "../src/service/cli/log/log.c"
     "../src/service/cli/port/shell_port.c"
 
@@ -25,6 +27,8 @@ set(APP_SRCS
     "../src/bsp/uart/uart_async.c"
     "../src/bsp/wifi/wifi_bsp.c"
     "../src/bsp/imu963ra/imu963ra.c"
+    "../src/bsp/electromagnet/electromagnet_bsp.c"
+    "../src/bsp/servo/servo_bsp.c"
 
     # services
     "../src/service/wifi/wifi_service.c"
@@ -33,6 +37,8 @@ set(APP_SRCS
     "../src/service/imu/MadgwickAHRS/MadgwickAHRS.c"
     "../src/service/motor/motor_service.cpp"
     "../src/service/gimbal/gimbal_service.c"
+    "../src/service/electromagnet/electromagnet_service.c"
+    "../src/service/servo/servo_service.c"
 )
 
 idf_component_register(
@@ -51,10 +57,14 @@ idf_component_register(
         "../src/service/imu/MadgwickAHRS"
         "../src/service/motor"
         "../src/service/gimbal"
+        "../src/service/electromagnet"
+        "../src/service/servo"
         "../src/bsp/uart"
         "../src/bsp/wifi"
         "../src/bsp/imu963ra"
         "../src/bsp/motor"
+        "../src/bsp/electromagnet"
+        "../src/bsp/servo"
     PRIV_REQUIRES
         spi_flash
         nvs_flash
@@ -65,6 +75,7 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_spi
         esp_driver_i2c
+        esp_driver_ledc
         esp_timer
         freertos
         log

@@ -26,6 +26,8 @@ extern "C" {
 #include "service/event_bus/event_bus.h"
 #include "bsp/uart/uart_async.h"
 #include "service/cli/port/shell_port.h"
+#include "service/electromagnet/electromagnet_service.h"
+#include "service/servo/servo_service.h"
 #if !APP_MOTOR_TEST_ONLY
 #include "service/wifi/wifi_service.h"
 #include "service/tcp/tcp_server.h"
@@ -85,6 +87,26 @@ static exit_code_t init_core(void)
 
     ESP_LOGI(TAG, "CLI ready (UART2 TX=GPIO4 RX=GPIO5 @115200)");
     return EXIT_OK;
+}
+
+static void init_magnet(void)
+{
+    exit_code_t ret = electromagnet_service_init();
+    if (ret != EXIT_OK) {
+        ESP_LOGW(TAG, "Electromagnet init skipped/failed: %s", error_code_name(ret));
+        return;
+    }
+    ESP_LOGI(TAG, "Electromagnet ready (shell: magnet grab|release)");
+}
+
+static void init_servo(void)
+{
+    exit_code_t ret = servo_service_init();
+    if (ret != EXIT_OK) {
+        ESP_LOGW(TAG, "Servo init skipped/failed: %s", error_code_name(ret));
+        return;
+    }
+    ESP_LOGI(TAG, "Servo ready (shell: servo angle <deg>)");
 }
 
 #if !APP_MOTOR_TEST_ONLY
@@ -184,6 +206,10 @@ void app_run()
         ESP_LOGE(TAG, "Core init failed — halt app task");
         return;
     }
+
+    /* Actuators: independent of FOC/WiFi; available in motor-test mode too */
+    init_magnet();
+    init_servo();
 
 #if APP_MOTOR_TEST_ONLY
     ESP_LOGW(TAG, "APP_MOTOR_TEST_ONLY=1 — skip WiFi/IMU/gimbal, run motor test");

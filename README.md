@@ -22,6 +22,22 @@ ESP32-S3 **双轴云台**控制固件（ESP-IDF）。FreeRTOS + 事件总线 + C
 | 0 | GPIO17/18/21 | 16 | I2C0 SDA=8 SCL=9 |
 | 1 | GPIO38/39/40 | 41 | I2C1 SDA=1 SCL=2 |
 
+电磁铁 / 舵机占位引脚（改 `src/bsp/*/ *_pins.h`）：
+
+| 模块 | 引脚 | 说明 |
+|------|------|------|
+| 电磁铁 | PWM=GPIO42，DIR=GPIO47 | DRV PH/EN，LEDC 20 kHz |
+| 舵机 | SIG=GPIO48 | 50 Hz，500–2500 µs，行程 180/270° |
+
+Shell：
+
+```text
+magnet status|grab|release|duty <0-100>|demag <ms> [duty]
+servo  status|angle <deg>|max <180|270>|pulse <us>
+```
+
+松开电磁铁时反向通电退磁（默认 80 ms @ 40% duty），完成后关断。
+
 ## 目录结构
 
 ```
@@ -31,13 +47,17 @@ Gimbal_ESP/
 │   ├── app.cpp                # 系统初始化编排（只调 service / bsp API）
 │   ├── bsp/                   # 板级：引脚、总线、芯片寄存器
 │   │   ├── uart/ wifi/ imu963ra/
-│   │   └── motor/             # 电机 PWM / I2C 引脚表
+│   │   ├── motor/             # 电机 PWM / I2C 引脚表
+│   │   ├── electromagnet/     # DRV 电磁铁 PWM+DIR
+│   │   └── servo/             # 舵机 50 Hz LEDC
 │   └── service/               # 业务：任务、协议、控制逻辑
-│       ├── cli/               # Shell（motor / gimbal / att）
+│       ├── cli/               # Shell（motor / gimbal / magnet / servo）
 │       ├── event_bus/ wifi/ tcp/ tools/
 │       ├── imu/               # 姿态服务 + Madgwick
 │       ├── motor/             # FOC 服务 + 电机电气参数
-│       └── gimbal/            # 云台稳定环（LOCK/FOLLOW/MANUAL）
+│       ├── gimbal/            # 云台稳定环（LOCK/FOLLOW/MANUAL）
+│       ├── electromagnet/     # 吸起 / 松开退磁
+│       └── servo/             # 角度 / 脉宽
 ├── managed_components/
 ├── CMakeLists.txt
 ├── sdkconfig.defaults
